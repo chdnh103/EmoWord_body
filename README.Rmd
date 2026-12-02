@@ -1,0 +1,60 @@
+
+---
+title: "README_data"
+date: "2026-11-30"
+output: html_document
+---
+## Trial-level data
+ 
+File: trial_level_data.csv
+ 
+Analysis script: Data_analysis_updated.Rmd
+ 
+Each row corresponds to a single trial for a single participant. The dataset contains trial-level looking-time measures and participant metadata used to compute preferential looking scores. The full experimental design included 14 trials per participant (12 emotion trials and 2 non-emotion control trials, presented as trials 5 and 10). Trials excluded under the preregistered criteria (see Participants section and SOM 1) have already been removed, so not all participants contribute all 14 trials.
+ 
+### Key identifiers
+- uuid: anonymized participant identifier
+- trial: trial number within the experiment (1–14; trials 5 and 10 are the non-emotion control trials)
+ 
+### Looking-time variables
+All looking times are in milliseconds and were coded frame by frame from webcam recordings.
+Left and right are coded from the child's perspective (the webcam image is mirrored), so
+looking_time_left_ms is looking toward the image presented on the right side of the screen
+(img*_pos == "right"), and vice versa.
+ 
+Critical window (367–2,000 ms after target word onset; 1,633 ms):
+ 
+- looking_time_left_ms: looking time to the left during the critical window
+- looking_time_right_ms: looking time to the right during the critical window
+- looking_time_total_ms: total looking time to either image during the critical window (left + right)
+ 
+Pre-word window (the 1,633 ms before target word onset; used in SOM 7):
+ 
+- looking_time_left_pre_ms: looking time to the left during the pre-word window
+- looking_time_right_pre_ms: looking time to the right during the pre-word window
+ 
+Other:
+ 
+- trial_duration: duration of the test phase (seconds); programmed as 14.0 s, and only test phases
+  between 14.0 and 14.1 s were retained
+ 
+### Stimulus variables
+- img1, img2: labels for the two images presented simultaneously; the word is the category
+  (happy, sad, angry, scared, apple, flower) and the number identifies the exemplar (e.g., "happy1", "sad2_2")
+- img1_pos, img2_pos: screen position of each image ("left" or "right")
+- audio: audio prompt presented during the trial; the word is the target word and the number
+  is the prompt variant (e.g., "angry1")
+ 
+### Participant variables
+- age_in_months: age at test in months
+- gender: participant gender ("f" or "m")
+- lang: language background ("en" = English as first language, ≥ 80% exposure)
+ 
+### Derived variables (computed in the analysis script)
+- condition: test (emotion words) or control (familiar nouns: apple and flower)
+- Trial_Type: Cross-Valence (happy paired with a negative emotion), Within-Valence (two negative
+  emotions), or nouns (control)
+- age_group: 18–24 months or 24–30 months
+- preference: proportion of looking to the target image during the critical window
+- preference_pre: proportion of looking to the target image during the pre-word window
+- change_pre_to_post: preference − preference_pre
