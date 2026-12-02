@@ -1,0 +1,432 @@
+---
+title: "Statistical Analysis for: Toddlers’ mapping of emotion words to facial expressions and body postures in a looking-while-listening task"
+date: "2026-04-15"
+output:
+  html_document:
+    highlight: pygments
+    theme: flatly
+    toc: yes
+    toc_float: true
+  pdf_document:
+    toc: yes
+  word_document:
+    toc: yes
+editor_options: 
+  chunk_output_type: inline
+---
+This script analyzes data from the experiment examining children’s (18–30-month-olds; N = 100) preferential looking behavior for emotion words (happy, sad, angry and scared) and common nouns (apple and flower).
+
+- Younger: 18–24-month-olds (n = 50)
+- Older: 24–30-month-olds (n = 50)
+
+To reproduce the results:
+
+1. Set the working directory to the folder containing this file and the
+   data file:
+   - trial_level_data.csv
+2. Run the script from top to bottom.
+
+# Data handling
+## Load libraries
+```{r message=FALSE, warning=FALSE}
+library(dplyr)
+library(ggplot2)
+library(langcog)
+library(tidyr)
+library(nlme)
+library(lmerTest)
+library(patchwork)
+library(grid)
+library(effectsize)
+library(pwr)
+library(emmeans)
+```
+
+## Load data
+```{r}
+data <- read.csv("trial_level_data.csv")
+```
+
+## Clean data
+```{r}
+clean_trial_data <- data %>%
+  select(looking_time_left_ms, looking_time_right_ms, looking_time_total_ms, looking_time_left_pre_ms, looking_time_right_pre_ms, img1, img2, img1_pos, img2_pos, audio, uuid, trial, age_in_months) %>%
+  separate(img1, into = c("img1", "img1_num"), sep = "(?<=[A-Za-z])(?=[0-9])") %>%
+  separate(img2, into = c("img2", "img2_num"), sep = "(?<=[A-Za-z])(?=[0-9])") %>%
+  separate(audio, into = c("audio", "audio_num"), sep = "(?<=[A-Za-z])(?=[0-9])") %>%
+  mutate(target = case_when(img1 == audio ~ img1_pos,
+                            img2 == audio ~ img2_pos),
+         target_img = case_when(img1 == audio ~ paste(img1, img1_num),
+                                  img2 == audio ~ paste(img2, img2_num)),
+         # identifying the target image based on the audio label
+         condition = case_when(trial == 5 ~ "control",
+                                trial == 10 ~ "control",
+                                TRUE ~ "test"),
+         preference = case_when(target == "left" ~ looking_time_right_ms/looking_time_total_ms,
+                                target == "right" ~ looking_time_left_ms/looking_time_total_ms),
+         # left/right are coded from the child's perspective (mirrored webcam), so looking left = image on the screen's right
+         # preference = proportion of looking to the target image during the trial
+                  pre_total = looking_time_left_pre_ms + looking_time_right_pre_ms,
+         preference_pre = case_when(target == "left"  & pre_total > 0 ~ looking_time_right_pre_ms /  pre_total,
+                                    target == "right" & pre_total > 0 ~ looking_time_left_pre_ms  / pre_total),
+         # preference_pre = proportion of target looking in the 1,633 ms before word onset
+         change_pre_to_post = preference - preference_pre,
+         Trial_Type = case_when(img1 == "happy" | img2 == "happy" ~ "Cross-Valence",
+                                img1 == "apple" | img2 == "apple" ~ "nouns",
+                                TRUE ~ "Within-Valence"),
+         # trial_type distinguishes cross-valence emotion contrasts,
+         # within-valence emotion contrasts, and noun control trials
+         age_in_months.c = scale(age_in_months, center = TRUE, scale = FALSE),
+         age_group = case_when(age_in_months < 24 ~ "18–24 months",
+                               age_in_months >=24 ~ "24–30 months"))
+
+d_clean_test <- clean_trial_data[!grepl("control", clean_trial_data$condition),]
+d_clean_control <- clean_trial_data[!grepl("test", clean_trial_data$condition),]
+```
+
+
+# Visualize data (Figure 3 in manuscript)
+## Performance by trial type & age (control)
+```{r}
+ms_control_fig<-d_clean_control%>%
+  group_by(uuid, age_in_months) %>%
+  summarize(mean = mean(preference)) 
+ms_control_fig$Trial_Type = "Non-Emotion Trials"
+
+fig_control_age <- ggplot(ms_control_fig, aes(x=age_in_months, y = mean)) +
+  geom_point(alpha = 0.3, size = 2.5) +
+  xlab("Age in Months")+
+  ylab("Preferential Looking")+
+  geom_smooth(method=lm, color = "grey35")+
+  theme_bw()+
+  ylim(0,1) +
+  geom_hline(yintercept=0.5, linetype="dashed", color = "grey10") +
+  ggtitle("A.")+
+  facet_wrap(vars(Trial_Type))+
+  scale_x_continuous(limits = c(17.5, 30), breaks = seq(18, 30, by = 2)) + 
+    theme(panel.spacing = unit(2, "lines"), 
+        plot.margin = unit(c(1,1,1,1), "lines"),
+        strip.text = element_text(size = 10),
+        axis.text = element_text(size = 10),
+        axis.title.x = element_text(size = 10),
+        axis.title.y = element_text(size = 10)) 
+fig_control_age
+```
+
+## Performance by trial type & age
+```{r}
+ms_Trial_Type_age <- d_clean_test %>%
+  group_by(uuid, age_in_months, Trial_Type) %>%
+  summarize(mean = mean(preference)) %>% 
+  mutate(trial_name = "Emotion Trials")
+
+fig_Trial_Type_age <- ggplot(ms_Trial_Type_age, aes(x=age_in_months, y = mean, color = Trial_Type)) +
+  geom_point(alpha = 0.4, size = 2.5) +
+  scale_color_manual(values = c("Cross-Valence" = "#CC6677",
+                                "Within-Valence" = "#6699CC")) +
+  xlab("Age in Months")+
+  ylab("Preferential Looking")+
+  labs(color = "Trial Type")+
+  geom_smooth(method=lm)+
+  theme_bw()+
+  ylim(0,1) +
+  geom_hline(yintercept=0.5, linetype="dashed", color = "grey10") +
+  ggtitle("B.")+
+  facet_wrap(vars(trial_name))+
+  scale_x_continuous(limits = c(17.5, 30), breaks = seq(18, 30, by = 2)) + 
+  theme(panel.spacing = unit(2, "lines"),
+        plot.margin = unit(c(1,1,1,1), "lines"),
+        strip.text = element_text(size = 10),
+        axis.text = element_text(size = 10),
+        axis.title.x = element_text(size = 10))
+fig_Trial_Type_age
+```
+
+## Performance by trial type & age group (control) bar graph
+```{r}
+ms_control_age <- d_clean_control %>%
+  group_by(uuid, age_group) %>%
+  summarize(mean = mean(preference)) %>%
+  group_by(age_group) %>%
+  multi_boot_standard(col = "mean") %>%
+  mutate(age_group=factor(age_group, levels=c("18–24 months", "24–30 months")))
+ms_control_age$Trial_Type = "Non-Emotion Trials"
+
+fig_control_age_bar <- ggplot(ms_control_age, aes(x=age_group, y = mean)) +
+  geom_bar(stat="identity", position=position_dodge(), color="black") +
+  geom_errorbar(aes(ymin=ci_lower, ymax=ci_upper), width=.2,
+                 position=position_dodge(.9)) +
+  xlab("Age Groups")+
+  ylab("Preferential Looking")+
+  theme_bw()+
+  ylim(0,1) +
+  geom_hline(yintercept=0.5, linetype="dashed", color = "grey10") +
+  facet_wrap(vars(Trial_Type))+
+    theme(panel.spacing = unit(2, "lines"),  # Added same spacing
+        plot.margin = unit(c(1,1,1,1), "lines")) 
+fig_control_age_bar
+```
+
+## Performance by trial type & age group bar graph
+```{r}
+ms_Trial_Type_age <- d_clean_test %>%
+  group_by(uuid, age_group, Trial_Type) %>%
+  summarize(mean = mean(preference)) %>%
+  group_by(age_group, Trial_Type) %>%
+  multi_boot_standard(col = "mean") %>%
+  mutate(trial_name = "Emotion Trials",
+         age_group=factor(age_group, levels=c("18–24 months", "24–30 months")))
+
+fig_Trial_Type_age_bar <- ggplot(ms_Trial_Type_age, aes(x=age_group, y = mean, fill = Trial_Type)) +
+  geom_bar(stat="identity", position=position_dodge(0.95)) +
+  geom_errorbar(aes(ymin=ci_lower, ymax=ci_upper), width=.2,
+                 position=position_dodge(.95)) +
+  scale_fill_manual(values = c("Cross-Valence" = "#CC6677",
+                                "Within-Valence" = "#6699CC")) +
+    xlab("Age Groups")+
+  ylab("Preferential Looking")+
+  labs(fill = "Trial Type")+
+  theme_bw()+
+  ylim(0,1) +
+  geom_hline(yintercept=0.5, linetype="dashed", color = "grey10") +
+  facet_wrap(vars(trial_name))+
+  theme(panel.spacing = unit(2, "lines"),
+        plot.margin = unit(c(1,1,1,1), "lines"))
+fig_Trial_Type_age_bar
+```
+
+## Combine figures
+```{r}
+fig_combine <- fig_control_age + 
+  fig_Trial_Type_age + theme(axis.title.y = element_blank()) +
+  fig_control_age_bar + 
+  fig_Trial_Type_age_bar + theme(axis.title.y = element_blank()) +
+  plot_layout(ncol = 2, widths = c(1,1))
+fig_combine
+```
+
+
+# Analyze data
+
+## Control trials (familiar nouns)
+```{r}
+# Select control trials data
+d_control <- d_clean_control %>%
+  select(age_in_months.c, audio, uuid, preference, age_in_months, age_group) %>%
+  na.omit()
+
+# Mixed-effects model
+model_control <- lme(preference ~  age_in_months.c, random = ~audio|uuid, data = d_control)
+summary(model_control)
+
+# t-tests
+ms_control <- d_control %>%
+  group_by(uuid, age_in_months, age_group) %>%
+  multi_boot_standard(col = "preference") 
+t.test(ms_control$mean, mu=0.5)
+cohens_d(ms_control$mean, mu=0.5)
+
+# separating the analyses by age group
+t.test(ms_control[ms_control$age_group == "18–24 months",]$mean, mu=0.5)
+cohens_d(ms_control[ms_control$age_group == "18–24 months",]$mean, mu=0.5)
+t.test(ms_control[ms_control$age_group == "24–30 months",]$mean, mu=0.5)
+cohens_d(ms_control[ms_control$age_group == "24–30 months",]$mean, mu=0.5)
+```
+
+## Preregistered confirmative analysis: mixed effect model
+```{r}
+## The influence of trial type and age on children's performance
+## Prepare dataset for confirmatory mixed-effects model
+
+d_test <- d_clean_test %>%
+  select(Trial_Type, age_in_months.c, audio, uuid, preference, age_in_months, age_group, target_img) %>%
+  na.omit() %>%
+  mutate(Trial_Type = factor(Trial_Type)) %>%
+  { contrasts(.$Trial_Type) <- contr.sum(2); . }
+
+model <- lme(preference ~ Trial_Type * age_in_months.c, random = ~Trial_Type|uuid, data = d_test) 
+
+summary(model) # there was no effect of trial type or interaction effect; significant age effect
+```
+
+## Preregistered confirmative analysis: one sample t tests 
+```{r}
+# by age and trial type
+ms_test <- d_test %>%
+  group_by(uuid, age_in_months, age_group, Trial_Type) %>%
+  summarize(mean = mean(preference), .groups = "drop")
+
+ms_cross  <- ms_test %>% filter(Trial_Type == "Cross-Valence")
+ms_within <- ms_test %>% filter(Trial_Type == "Within-Valence")
+
+# compare younger (18–24 months) vs. older (24–30 months) age groups
+t.test(ms_cross[ms_cross$age_group == "18–24 months",]$mean, mu=0.5)
+cohens_d(ms_cross[ms_cross$age_group == "18–24 months",]$mean, mu=0.5)
+t.test(ms_cross[ms_cross$age_group == "24–30 months",]$mean, mu=0.5)
+cohens_d(ms_cross[ms_cross$age_group == "24–30 months",]$mean, mu=0.5)
+
+# compare younger (18–24 months) vs. older (24–30 months) age groups
+t.test(ms_within[ms_within$age_group == "18–24 months",]$mean, mu=0.5)
+cohens_d(ms_within[ms_within$age_group == "18–24 months",]$mean, mu=0.5)
+t.test(ms_within[ms_within$age_group == "24–30 months",]$mean, mu=0.5)
+cohens_d(ms_within[ms_within$age_group == "24–30 months",]$mean, mu=0.5)
+
+# Collapsed across trial types
+ms_child <- d_test %>%
+  group_by(uuid, age_in_months, age_group) %>%
+  summarize(mean = mean(preference), n_trials = n(), .groups = "drop")
+
+# Younger (18–24 months)
+younger <- ms_child$mean[grepl("^18", ms_child$age_group)]
+t.test(younger, mu = 0.5)
+cohens_d(younger, mu = 0.5)
+
+# Older (24–30 months)
+older <- ms_child$mean[grepl("^24", ms_child$age_group)]
+t.test(older, mu = 0.5)
+cohens_d(older, mu = 0.5)
+```
+## Power analysis
+```{r}
+pwr.t.test(n = 50, d = 0.5, sig.level = 0.05, type = "one.sample", alternative = "two.sided")
+```
+
+# SOM analysis
+
+## Robustness check using a model with a different maximal random effects structure (SOM 5)
+```{r}
+# Full model: singular fit. Simpler variants were also singular; final model below.
+model_full <- lmerTest::lmer(preference ~ Trial_Type * age_in_months.c +
+                               (Trial_Type | uuid) + (1 | audio/target_img), data = d_test)
+isSingular(model_full)
+
+model_update <- lmerTest::lmer(preference ~ Trial_Type * age_in_months.c + (1|uuid) + (1|audio), data = d_test) 
+summary(model_update)
+```
+
+## Variation across emotion pairs (SOM 6)
+### Clean data
+```{r}
+# extract pair-level info
+pair_scores <- d_clean_test %>%
+  mutate(Pair = case_when((img1 == "happy" & img2 == "sad") | (img1 == "sad" & img2 == "happy") ~ "Happy–Sad",
+                          (img1 == "happy" & img2 == "angry") | (img1 == "angry" & img2 == "happy") ~ "Happy–Angry",
+                          (img1 == "happy" & img2 == "scared") | (img1 == "scared" & img2 == "happy") ~ "Happy–Scared",
+                          (img1 == "sad" & img2 == "angry") | (img1 == "angry" & img2 == "sad") ~ "Sad–Angry",
+                          (img1 == "sad" & img2 == "scared") | (img1 == "scared" & img2 == "sad") ~ "Sad–Scared",
+                          (img1 == "angry" & img2 == "scared") | (img1 == "scared" & img2 == "angry") ~ "Angry–Scared")) %>%
+  filter(!is.na(Pair)) %>%
+  mutate(Pair = factor(Pair, levels = c("Happy–Sad", "Happy–Angry", "Happy–Scared",
+                                        "Angry–Scared", "Sad–Angry", "Sad–Scared")))
+```
+
+### Analyze data 
+```{r}
+model_pair <- lme(preference ~ Pair * age_in_months.c, random = ~1 | uuid, data = pair_scores)
+anova(model_pair)
+
+# Further separate the data by age groups
+
+## 18–24 months
+model_younger <- lme(preference ~ Pair, random = ~1 | uuid, data = pair_scores[pair_scores$age_group=="18–24 months",], method = "REML", na.action = na.omit) 
+anova(model_younger)
+  
+### t-test for 18–24 months
+younger_ttest <- pair_scores %>% 
+  filter(age_group == "18–24 months") %>% 
+  group_by(uuid, Pair) %>%
+  summarize(score = mean(preference, na.rm = TRUE)) %>%
+  group_by(Pair) %>%
+  summarise(
+    t_test = list(t.test(score, mu = 0.5))) %>%
+  mutate(
+    t_statistic = sapply(t_test, function(x) x$statistic),
+    df = vapply(t_test, function(x) as.numeric(x$parameter), numeric(1)),
+    p_value = sapply(t_test, function(x) x$p.value),
+    mean_score = sapply(t_test, function(x) x$estimate),
+    p_bonferroni = p.adjust(p_value, method = "bonferroni"),
+    p_fdr = p.adjust(p_value, method = "fdr")
+  )
+younger_ttest
+
+## 24–30 months
+model_older <- lme(preference ~ Pair, random = ~1 | uuid, data = pair_scores[pair_scores$age_group=="24–30 months",], method = "REML", na.action = na.omit) 
+anova(model_older)
+
+### t-test for 24–30 months
+older_ttest <- pair_scores %>% 
+  filter(age_group == "24–30 months") %>% 
+  group_by(uuid, Pair) %>%
+  summarize(score = mean(preference, na.rm = TRUE)) %>%
+  group_by(Pair) %>%
+  summarise(
+    t_test = list(t.test(score, mu = 0.5))) %>%
+  mutate(
+    t_statistic = sapply(t_test, function(x) x$statistic),
+    df = vapply(t_test, function(x) as.numeric(x$parameter), numeric(1)),
+    p_value = sapply(t_test, function(x) x$p.value),
+    mean_score = sapply(t_test, function(x) x$estimate),
+    p_bonferroni = p.adjust(p_value, method = "bonferroni"),
+    p_fdr = p.adjust(p_value, method = "fdr")
+  )
+older_ttest
+
+# Pairwise comparisons among emotion pairs, 18–24 months (Bonferroni)
+model_younger_age <- lme(preference ~ Pair * age_in_months.c, random = ~1 | uuid,
+                         data = pair_scores[pair_scores$age_group == "18–24 months",])
+pairs(emmeans(model_younger_age, ~ Pair), adjust = "bonferroni")
+```
+
+### Visualize data (Figure S2)
+```{r}
+ms_bar_pair <- pair_scores %>%
+  group_by(uuid, Pair, age_group) %>%
+  summarize(score = mean(preference)) %>%
+  group_by(Pair, age_group) %>%
+  multi_boot_standard(col = "score") %>%
+  mutate(age_group=factor(age_group, levels=c("18–24 months", "24–30 months")))
+
+bar_pair <- ggplot(ms_bar_pair, aes(x= age_group, y = mean, fill = Pair)) +
+  geom_bar(stat = "identity", position = position_dodge(0.95)) +
+  geom_errorbar(aes(ymin=ci_lower, ymax=ci_upper), width=.2,
+                 position=position_dodge(.95)) +
+  scale_fill_manual(values = c("Happy–Sad" = "#D55E00",
+                               "Happy–Angry" = "#8888CC",
+                               "Happy–Scared" = "#DDCC77",
+                               "Angry–Scared" = "#117733",
+                               "Sad–Angry" = "#888888",
+                               "Sad–Scared" = "#AA4499")) +
+  labs(x = "Age Group", y = "Preference Score", fill = "Emotion Pair") +
+  theme_bw()+
+  ylim(0,1) +
+  geom_hline(yintercept=0.5, linetype="dashed", color = "grey10") +
+  theme(axis.text = element_text(size = 10),
+        axis.title.x = element_text(size = 10))
+bar_pair
+
+```
+
+## Target looking before and after emotion-word onset (SOM 7)
+```{r}
+# Emotion trials with usable looking in both windows
+d_prepost <- d_clean_test %>%
+  filter(!is.na(preference_pre), !is.na(preference))
+
+d_prepost %>% summarize(trials = n(), children = n_distinct(uuid))   # 962 trials, 100 children
+
+# One mean per child
+ms_prepost <- d_prepost %>%
+  group_by(uuid, age_group) %>%
+  summarize(pre = mean(preference_pre),
+            post = mean(preference),
+            change = mean(change_pre_to_post), .groups = "drop")
+
+# Descriptive pre/post means
+ms_prepost %>% summarize(pre = mean(pre), post = mean(post))
+ms_prepost %>% group_by(age_group) %>% summarize(n = n(), pre = mean(pre), post = mean(post))
+
+# Is the post-minus-pre change different from 0?
+t.test(ms_prepost$change, mu = 0)
+t.test(ms_prepost[ms_prepost$age_group == "24–30 months",]$change, mu = 0)
+t.test(ms_prepost[ms_prepost$age_group == "18–24 months",]$change, mu = 0)
+```
